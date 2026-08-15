@@ -131,7 +131,7 @@ The object form of a package entry:
 }
 ```
 
-`url` must be `https://github.com/….git`, `ref` a **full 40-char commit SHA**
+`url` must be `https://<host>/….git` (any forge, no credentials in it), `ref` a **full 40-char commit SHA**
 (reproducible builds), `subdir` relative and non-escaping. Every key must also
 appear in `packages` — a source nobody declares would never be built, so the
 schema rejects it.
@@ -195,6 +195,28 @@ A `files` entry:
   { "path": "/etc/wireguard/wg0.conf", "content": "[Interface]\n…", "mode": "0600" }
 ]
 ```
+
+### `home_files` — inside a user's `$HOME`
+
+```json
+"home_files": [
+  { "user": "andres", "path": ".config/mangohud/MangoHud.conf",
+    "content": "fps_limit=144\n" }
+]
+```
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `user` | string | — | owner; **the machine says where the home is** (dasik reads the target's `/etc/passwd`), falling back to `/home/<user>` for a user that does not exist yet |
+| `path` | string | — | relative to that home; absolute paths and `..` are refused |
+| `content` | string | — | verbatim |
+| `mode` | octal string | `null` | e.g. `"0600"` |
+
+Ownership is part of the desired state: right content but still `root:root` is
+a MODIFY, and the directories `apply` creates are chowned to the user too.
+
+`sync` never scans a home — it reports only what the config declares or the
+manifest owns.
 
 Long bodies belong in real files — see [Config splitting](Config-splitting):
 

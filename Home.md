@@ -23,6 +23,8 @@ are already running (`--target /`). Same config, same verbs.
 | --- | --- |
 | Install dasik and know what it needs | **[Installation](Installation)** |
 | Install a machine from the ISO, start to finish | **[Quickstart](Quickstart)** |
+| Do the whole thing from zero: private repos, `$HOME`, install, day two | **[From zero](From-zero)** |
+| Turn a machine you built by hand into a reproducible one | **[Adopt an existing machine](Adopt-an-existing-machine)** |
 | Look up a verb, a flag, an exit code | **[CLI reference](CLI)** |
 | Look up **every** JSON field there is | **[Configuration reference](Configuration)** |
 | Partition, encrypt with LUKS, lay out btrfs subvolumes | **[Disks and encryption](Disks)** |

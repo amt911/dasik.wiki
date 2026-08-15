@@ -78,6 +78,25 @@ registered v3 actions — reaches them.
 The general lesson: **a feature delivered purely by an expand toggle has no
 owner on the way back until you give it one.**
 
+## What a sync does NOT do: take ownership
+
+A capture changes the **config**. It does not make dasik the owner of what it
+saw.
+
+The rule the whole model rests on is that removal is scoped to what dasik
+itself **applied** — anything else is drift, reported and left alone. `sync`
+used to break it: it recorded ownership of everything present, so on any
+machine it would suddenly own `mkinitcpio`, `getty@.service`, `remote-fs.target`
+— packages it never installed and units it never enabled. The bill arrived at
+the next `rollback`, which offered to remove them, and died half-applied when
+pacman refused to drop `mkinitcpio`.
+
+So a sync keeps owning what it already owned, plus what the (expanded) config
+declares and the machine confirms. Ownership still follows reality downwards —
+an owned item that vanished stops being owned. And the observation is not lost:
+it lands in the captured config, and **applying that config is what makes it
+owned**, by having applied it.
+
 ## Block-owned parameters
 
 `amd_pstate=`, `intel_pstate=`, `sysrq_always_enabled=` and (when plymouth is
@@ -111,7 +130,8 @@ check it plans to nothing.
 
 | Situation | Behaviour |
 | --- | --- |
-| the config uses `$include`/`$include_text`/`$concat` | **refused** — syncing would flatten the split and inline every secret. Sync a scratch copy and fold changes back by hand ([Config splitting](Config-splitting#sync-refuses-a-split-config)) |
+| the config uses `$include`/`$include_text`/`$concat` | **written back through the split**: each value returns to the file it came from, a directive whose value did not change is left alone, and a new `$concat` entry goes to the last member ([Config splitting](Config-splitting#sync-writes-back-through-the-split)) |
+| a captured value a file cannot hold (a CR, or a padded/empty/multi-line `$include_line`) | written **inline** instead — the file would not read back as the same string, and an ugly value beats a wrong one |
 | a domain's probe fails (a binary missing, a locked volume) | that domain is skipped, the rest still captured — per-action isolation |
 | `/etc/libvirt/hooks` (GPU passthrough) | **not** captured: a nested tree of executable scripts the flat file model cannot round-trip |
 | secrets | captured verbatim when they live in a file dasik reads (WireGuard, NetworkManager). Treat both the config and the sync log as sensitive |

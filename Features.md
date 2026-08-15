@@ -151,7 +151,7 @@ Needs a btrfs root. Give `/.snapshots` its own subvolume
 | Contributes | |
 | --- | --- |
 | packages (always) | `libva-utils`, `vdpauinfo` |
-| + per declared driver | `nvidia`: `libva-nvidia-driver`, `nvtop` · `intel`: `intel-media-driver`, `intel-gpu-tools`, `libvdpau-va-gl` · `amd`: `libva-mesa-driver` |
+| + per declared driver | `nvidia`: `libva-nvidia-driver`, `nvtop` · `intel`: `intel-media-driver`, `intel-gpu-tools`, `libvdpau-va-gl` · `amd`: `mesa` (it provides the VA-API driver) |
 
 The extras come from your [`drivers`](#gpu-drivers) list.
 
@@ -165,11 +165,11 @@ Not a block — a root-level list. Recognised values and what they pull in:
 
 | Driver | Base | Added when `pacman.multilib` is on |
 | --- | --- | --- |
-| `nvidia` | `nvidia`, `nvidia-utils`, `nvidia-settings` | `lib32-nvidia-utils` |
+| `nvidia` | `nvidia-open`, `nvidia-utils`, `nvidia-settings` | `lib32-nvidia-utils` |
 | `nvidia-open` | `nvidia-open`, `nvidia-utils`, `nvidia-settings` | `lib32-nvidia-utils` |
 | `nouveau` | `mesa`, `vulkan-nouveau` | `lib32-mesa`, `lib32-vulkan-nouveau` |
 | `intel` | `mesa`, `vulkan-intel`, `intel-media-driver` | `lib32-mesa`, `lib32-vulkan-intel` |
-| `amd` | `mesa`, `vulkan-radeon`, `libva-mesa-driver` | `lib32-mesa`, `lib32-vulkan-radeon` |
+| `amd` | `mesa`, `vulkan-radeon` | `lib32-mesa`, `lib32-vulkan-radeon` |
 
 An unrecognised name (`nvidia_old`, a typo) contributes **nothing** and does not
 error — a wrong package is worse than a documented no-op. List the package by
@@ -314,6 +314,111 @@ Writes `/etc/sudoers.d/10-dasik`, validated with `visudo` **before** it is
 installed. Contributes no package — declare `sudo` (or `base-devel`) in
 `packages`, or preflight errors: a fragment without sudo cannot even be
 validated.
+
+---
+
+## `containers` — the runtime, not the containers
+
+```json
+"containers": { "runtime": "podman", "rootless": true, "docker_compat": true }
+```
+
+One engine, installed and configured. dasik does not manage containers.
+
+| | podman | docker |
+| --- | --- | --- |
+| package | `podman` | `docker` |
+| unit | none (rootless podman runs no daemon); `podman.socket` with `api_socket` | `docker.service`, or `docker.socket` with `api_socket` |
+| group | none — that is the point | `docker`, for every declared user |
+| id maps | `subuid`/`subgid` per user | n/a |
+| daemon config | n/a | `daemon_json` → `/etc/docker/daemon.json` |
+| compose | `podman-compose` | `docker-compose` |
+
+A field belonging to the other engine is **refused, not ignored**: `daemon_json`
+under podman would describe a storage driver nobody applies, and every `plan`
+would still say "no changes".
+
+**The `docker` group is root-equivalent** — a member can bind-mount `/` into a
+container. That is not a reason to avoid it (there is no other way to use docker
+without root), it is a reason to know it.
+
+**subuid/subgid** is the one piece with no other owner. Rootless podman maps
+container uids into a range reserved for the user; `useradd` writes one for
+users it creates (shadow ≥ 4.11.1-3), so a fresh install converges to nothing,
+but an older account or one restored from a capture has none — and without it
+every rootless container fails to start. dasik allocates the next free range
+above whatever `/etc/subuid` already reserves.
+
+## `config_saver` — backups of `$HOME`, and restoring them
+
+```json
+"config_saver": {
+  "source": { "url": "https://github.com/amt911/config-saver-aur.git", "ref": "7bca56d2e5a016d8e07541b6b5f7708190339d26" },
+  "configs": { "dotfiles": { "directories": [{ "source": "$HOME", "files": [".zshrc"] }] } },
+  "timer_users": ["andres"],
+  "restore": [{ "user": "andres", "archive": "/run/media/usb/dotfiles.tar.gz" }]
+}
+```
+
+[config-saver](https://github.com/amt911/config-saver) carries what a config
+file cannot: themes, browser profiles, keyboard layouts, whole directories. The
+block declares the policy — which backup documents exist, whose timer runs — and
+the restore unpacks, on a fresh machine, the archive the old one produced.
+
+The package is **not in the AUR**; `source` is the Git PKGBUILD that builds it,
+which becomes a [`package_sources`](Packages#packages-from-a-git-pkgbuild)
+entry. Without it the name resolves nowhere and `warn-and-skip` drops it.
+
+Restores are **once per archive content**: the marker under
+`~/.local/state/dasik/config-saver/<sha256>` says what was unpacked, so
+re-applying does nothing and a newer capture at the same path is restored again.
+Un-declaring one removes nothing — unpacking cannot be undone.
+
+### It is not only `$HOME` — `/etc/ssh` and friends
+
+A backup document takes absolute paths, so system configuration goes in the same
+way:
+
+```json
+"config_saver": {
+  "source": { "url": "https://github.com/amt911/config-saver-aur.git", "ref": "7bca56d2e5a016d8e07541b6b5f7708190339d26" },
+  "configs": {
+    "etc-ssh": {
+      "normalize_content": true,
+      "directories": [
+        { "source": "/etc/ssh",               "files": ["sshd_config", "ssh_config"] },
+        { "source": "/etc/ssh/sshd_config.d", "files": ["10-hardening.conf"] }
+      ]
+    }
+  },
+  "timer_users": ["root"]
+}
+```
+
+Three things decide whether this works:
+
+- **The timer is per user.** A document that reads `/etc` needs `root` in
+  `timer_users`; a timer running as `andres` cannot read
+  `/etc/ssh/sshd_config.d`, and the backup silently comes out short.
+- **Name the files, not the directory.** `/etc/ssh` also holds the host's
+  private keys (`ssh_host_*_key`). Listing `files` explicitly is what keeps them
+  out of a configuration archive you might push somewhere.
+- **`ref` is the full 40-character sha.** A short one is rejected by the model
+  (`config_saver.source.ref`).
+
+### `config_saver` saves; `files` applies
+
+They are complementary, and mixing them up is the easy mistake:
+
+| you want | use |
+| --- | --- |
+| every machine to *have* this `sshd_config`, and drift repaired | [`files`](Configuration) — dasik writes it, plans the drift, fixes it |
+| to *keep* what this machine grew, and put it back on the next one | `config_saver` |
+
+`files` is desired state: declare it and every install gets it. `config_saver`
+is a backup policy: it captures what a config file cannot express and restores
+it on a fresh machine. For `/etc/ssh` most people want both — the hardening
+snippet declared in `files`, the accumulated local bits saved by config-saver.
 
 ---
 

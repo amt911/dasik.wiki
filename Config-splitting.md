@@ -78,6 +78,82 @@ base + desktop + dev, split by theme. Every member must resolve to a list.
 
 ---
 
+## `etc_tree` — a directory that mirrors `/etc`
+
+`$include_text` moves **one** body out of the JSON. A real machine's `/etc` is
+not one body, so there is a shorthand for all of them at once:
+
+```json
+"etc_tree": "etc"
+```
+
+```text
+config/
+├── main.json
+└── etc/
+    ├── pam.d/sudo                    → /etc/pam.d/sudo
+    ├── profile.d/dasik.sh            → /etc/profile.d/dasik.sh
+    └── udev/rules.d/99-qudelix.rules → /etc/udev/rules.d/99-qudelix.rules
+```
+
+Every file under the tree becomes a [`files`](Configuration) entry whose
+`path` is its position under `/etc`. Nothing else to declare, and the tree reads
+like the `/etc` it produces — a reviewer recognises it without learning a
+schema. It also covers what the snippet sections cannot: `/etc/pam.d` has no
+section of its own, so today it *must* be a `files` entry.
+
+The expansion happens in the loader, so `check`, `plan` and `apply` see ordinary
+entries. **Deleting a file from the tree removes it from the machine** on the
+next apply — the tree is a declaration, not a pile of leftovers.
+
+### Modes
+
+Git carries exactly one permission bit, so:
+
+| The file | Becomes |
+| --- | --- |
+| executable in your working tree | `mode: "0755"` |
+| anything else | no mode (the umask), as today |
+
+Everything else is declared, and one case makes that non-negotiable: a WireGuard
+or NetworkManager keyfile that is world-readable is **ignored in silence**.
+
+```json
+"etc_tree": "etc",
+"etc_tree_modes": { "wireguard/wg0.conf": "0600" }
+```
+
+A mode naming a file the tree does not hold is an error, not a no-op — a typo
+there is a secret left readable.
+
+### Precedence
+
+An explicit `files` entry **wins** over a tree file for the same path: the
+config says it in the file you are reading. `preflight` warns, because two
+declarations of one path is a smell even when the winner is well-defined.
+
+### `sync` extracts into it
+
+With a tree declared, a captured file under `/etc` is written **into the tree**
+and the JSON keeps no body at all:
+
+```text
+sync captures /etc/pam.d/sudo   →  writes etc/pam.d/sudo, the JSON does not grow
+```
+
+That is the other half of the writeback below. Without it, a capture would undo
+the split from the other direction — every PAM snippet back as an escaped
+one-line string. Paths outside `/etc` stay inline.
+
+### Refusals
+
+The tree is read at load time, so a bad one fails before anything runs: a
+**symlink** inside it (it would publish whatever it points at), a file that is
+**not UTF-8 text** (a body is a string; a binary belongs in a package), a tree
+outside the config's own directory, and a missing tree.
+
+---
+
 ## Rules
 
 | Rule | Why |
@@ -141,30 +217,51 @@ world-readable keyfiles, silently.
 
 ---
 
-## `sync` refuses a split config
+## `sync` writes back through the split
 
-```text
-main.json is assembled from includes ($include/$include_text/$concat) and sync
-would flatten it into a single file.
-Sync into a scratch copy instead and fold the changes back by hand:
-  cp main.json /tmp/synced.json && dasik sync /tmp/synced.json
-```
-
-`ConfigWriter` emits **one** document. Syncing in place would replace every
-directive with its resolved value: the split silently undone, and every secret
-inlined into the file you were keeping them out of. So dasik refuses, and the
-workflow is:
+`sync` used to refuse a split config outright: the only writer emitted **one**
+document, so syncing in place would have replaced every directive with its
+resolved value — the split undone and every secret inlined into the file you
+were keeping them out of. Since the writeback landed it does the right thing
+instead:
 
 ```bash
-cp main.json /tmp/synced.json
-sudo dasik sync /tmp/synced.json --target /
-diff <(jq -S . /tmp/synced.json) <(jq -S . <(python - <<'EOF'
-# or simply read the diff by eye
-EOF
-))
-# fold the interesting changes back into the right fragment by hand
-dasik check main.json
+sudo dasik sync main.json --target /
 ```
+
+```text
+Synced system reality into main.json (backup: main.json.bak).
+  wrote main.json
+  wrote packages.json
+```
+
+The rules, in order of how often they matter:
+
+| What | Happens |
+| --- | --- |
+| a directive whose value **did not change** | left alone — **its file is not even opened** |
+| `$include` whose value changed | written to *that* file, its own nested directives preserved |
+| `$include_text` / `$include_line` changed | that file is rewritten (`_text` verbatim; `_line` replaces the first line and keeps whatever you wrote below it) |
+| `$concat` gained entries | existing ones stay in their member, **new ones go to the last member** |
+| a key no fragment declares | lands in the root |
+
+**A converged machine writes nothing at all** — no file, no timestamp. That is
+what makes `sync` safe to run from a script that commits afterwards.
+
+**Your secret survives on purpose.** `hashed_password` is captured from the
+target's `/etc/shadow`, so on a converged machine it equals what is behind
+`{"$include_line": "secrets/hash"}` and the file is untouched. If you *changed*
+the password on the machine, the new hash is written to the secret file — the
+gitignored one — instead of being inlined into the config you commit.
+
+Two values cannot live in a file and are written inline instead, because the
+file would not read back as the same string: anything with a carriage return
+(`Path.read_text` translates newlines), and, for `$include_line`, a value that
+is empty, padded with whitespace, or contains any line break. dasik prefers an
+ugly inline value to a wrong one.
+
+The one thing it cannot guess: which member of a `$concat` a **new** entry
+belongs to. It goes to the last one, and moving it is a normal edit.
 
 ---
 
