@@ -55,6 +55,7 @@ Two smaller entry points, if that is genuinely what you want:
 | Know exactly what `sync` can and cannot capture | **[Sync](Sync)** |
 | Understand a preflight error before it aborts an install | **[Validation](Validation)** |
 | Copy a working config and adapt it | **[Recipes](Recipes)** |
+| Declare a tailnet node: preferences, exit nodes, the auth key | **[Tailscale](Tailscale)** |
 | Fix a boot that hangs, an apply that failed | **[Troubleshooting](Troubleshooting)** |
 | Hack on dasik itself | **[Development](Development)** |
 
