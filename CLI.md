@@ -13,6 +13,7 @@ Source of truth: `dasik/__main__.py` (`_build_parser`, `_KNOWN_VERBS`).
 | [`check`](#check) | no | no | *(no target)* | no |
 | [`plan`](#plan) | no | no | `/mnt` | to read some state |
 | [`apply`](#apply) | **YES — destructive** | no | `/mnt` | yes |
+| [`upgrade`](#upgrade) | **YES** — runs the tools' own updaters | no | `/mnt` | yes |
 | [`sync`](#sync) | no | **yes** (writes `.bak`) | `/` | yes |
 | [`save`](#save) | no | **yes** — and commits it | `/` | yes |
 | [`generations`](#generations) | `--prune` deletes HISTORY (never the system) | no | `/` | yes |
@@ -224,6 +225,18 @@ megabytes that change daily. Existing releases are updated with `--clobber`, so
 there is one release per machine holding its latest, rather than a pile nobody
 prunes.
 
+**With config-saver's restic store** (config-saver 3.5.0+, after
+`config-saver --restic-init`) the backups are snapshots inside
+`~/.config/config-saver/restic` and nothing under `configs/` is the newest one
+any more. `save` sees the store and **exports** first: it runs
+`config-saver --export-all-configs` as you into a private directory you own
+under `~/.cache` (made and removed as you, never by root; on disk — `/tmp` is a tmpfs and the newest archives of a real home
+are about a gigabyte), publishes those `<name>-<stamp>.tar.gz.age` files exactly
+as above, and deletes the directory. A configuration that fails to export is a
+warning and the others are still published; an export that produces nothing
+(say the age key is missing, so the store password cannot be read) is
+`Not published: …` and the capture still stands.
+
 **A plaintext archive is refused, and nothing is uploaded.** A release asset is
 a URL and `$HOME` holds browser profiles and SSH config, so an archive that is
 not `.age`/`.gpg` stops the publish with the fix in the message (declare
@@ -291,6 +304,20 @@ block. **It never partitions anything** — it composes a config and stops, so
 `plan` stays the last gate before a disk is erased.
 
 Full page: [Partition wizard](Partition-wizard).
+
+## `upgrade`
+
+```bash
+dasik upgrade config.json [--target /]
+```
+
+Moves the declared AI tooling (`uv_tools`, then `ai_skills`) to its latest
+version by driving each tool's own updater as the declaring user. Takes the
+apply lock, writes **no generation**, and is **not undone by `rollback`**.
+Exact pins are skipped, items not yet installed are skipped (run `apply`), and
+one failure never stops the rest; the exit code is 1 if any step failed.
+Without those blocks it prints `Nothing to upgrade.`. `mcp_servers` has nothing
+to upgrade: `npx`/`uvx` servers resolve at start.
 
 ## `rollback`
 
