@@ -53,6 +53,7 @@ Two smaller entry points, if that is genuinely what you want:
 | Know what each feature block actually installs | **[Feature blocks](Features)** |
 | Understand plan/apply/ownership/generations/rollback | **[Workflows and state](Workflows)** |
 | Know exactly what `sync` can and cannot capture | **[Sync](Sync)** |
+| Keep `$HOME` files identical across machines (config-saver `--sync` over Google Drive, Proton Drive, SFTP…) | **[config-saver sync](Config-saver-sync)** |
 | Understand a preflight error before it aborts an install | **[Validation](Validation)** |
 | Copy a working config and adapt it | **[Recipes](Recipes)** |
 | Declare a tailnet node: preferences, exit nodes, the auth key | **[Tailscale](Tailscale)** |
